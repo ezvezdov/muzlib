@@ -61,7 +61,7 @@ class TestGetLyricsYTM:
         """
         return MagicMock()
 
-    @patch("muzlib.lyrics_utils.logging_utils.logging.error")
+    @patch("muzlib.lyrics_utils.logging_utils.logger.error")
     def test_get_watch_playlist_exception(self, mock_logging_error, mock_ytmusic):
         """Test that it gracefully handles and logs exceptions from the YouTube API."""
         # Arrange: Force the mock to throw an exception when called
@@ -256,7 +256,7 @@ class TestAddLyrics:
             }
         )
 
-    @patch("muzlib.lyrics_utils.logging_utils.logging.error")
+    @patch("muzlib.lyrics_utils.logging_utils.logger.error")
     @patch("muzlib.lyrics_utils.tag_utils.get_tag")
     def test_add_lyrics_missing_metadata(self, mock_get_tag, mock_log_error):
         """Test that it aborts and logs an error if the track name or artist is missing."""

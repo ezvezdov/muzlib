@@ -81,7 +81,7 @@ def get_lyrics_ytm(ytmusic, videoId: str):
     try:
         watch_playlist = ytmusic.get_watch_playlist(videoId)
     except Exception as e: # can fail for dozens of unpredictable reasons, so leave it as a general exception catch
-        logging_utils.logging.error(f"ERROR: Failed to fetch watch playlist during lyrics search (YouTube) for video ID {videoId}. Error: {e}")
+        logging_utils.logger.error(f"ERROR: Failed to fetch watch playlist during lyrics search (YouTube) for video ID {videoId}. Error: {e}")
         return None
 
     lyrics_browseId = watch_playlist.get('lyrics',None)
@@ -136,28 +136,28 @@ def get_lyrics(track_name: str, artists_names: str, ytmusic=None, video_id=None)
     if ytmusic is not None and video_id is not None:
         lyrics_object = get_lyrics_ytm(ytmusic, video_id)
         if lyrics_object and lyrics_object['hasTimestamps']:
-            logging_utils.logging.debug(f"Lyrics: synchronized lyrics saved for {artists_names} - {track_name}. Source: YTM.")
+            logging_utils.logger.debug(f"Lyrics: synchronized lyrics saved for {artists_names} - {track_name}. Source: YTM.")
             return lyrics_object['lyrics'].rstrip()
 
     # Search for synced lyrics from Lrclib, NetEase
     lrc = syncedlyrics.search(f"{artists_names} {track_name}", providers=['Lrclib', 'NetEase'],enhanced=True)
     if not lrc is None:
-        logging_utils.logging.debug(f"Lyrics: synchronized lyrics saved for {artists_names} - {track_name}. Source: Musixmatch, Lrclib, NetEase.")
+        logging_utils.logger.debug(f"Lyrics: synchronized lyrics saved for {artists_names} - {track_name}. Source: Musixmatch, Lrclib, NetEase.")
         return lrc.rstrip()
 
     # Return plain lyrics from YTM
     if lyrics_object:
-        logging_utils.logging.debug(f"Lyrics: plain lyrics saved for {artists_names} - {track_name}. Source: YTM.")
+        logging_utils.logger.debug(f"Lyrics: plain lyrics saved for {artists_names} - {track_name}. Source: YTM.")
         return lyrics_object['lyrics'].rstrip()
 
     # Search for plain lyrics from Genius, Lrclib, NetEase
     lrc = syncedlyrics.search(f"{artists_names} {track_name}", providers=['Genius', 'Lrclib', 'NetEase'])
     if not lrc is None:
-        logging_utils.logging.debug(f"Lyrics: plain lyrics saved for {artists_names} - {track_name}. Source: Genius, Lrclib, NetEase.")
+        logging_utils.logger.debug(f"Lyrics: plain lyrics saved for {artists_names} - {track_name}. Source: Genius, Lrclib, NetEase.")
         return lrc.rstrip()
 
     # There is no lyrics for this track
-    logging_utils.logging.debug(f"Lyrics: there is no lyrics for {artists_names} - {track_name}")
+    logging_utils.logger.debug(f"Lyrics: there is no lyrics for {artists_names} - {track_name}")
     return None
 
 def add_lyrics(audio_path:str):
@@ -185,7 +185,7 @@ def add_lyrics(audio_path:str):
 
     # Skip if there is no information about track
     if not track_name or not artists_names:
-        logging_utils.logging.error("ERROR: Unknown title or Artist!")
+        logging_utils.logger.error("ERROR: Unknown title or Artist!")
         return
 
     #  Lyrics already exists

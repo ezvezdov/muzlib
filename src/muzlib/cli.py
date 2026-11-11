@@ -12,6 +12,7 @@ from rich.progress import Progress, SpinnerColumn, BarColumn, TextColumn, Progre
 from rich.text import Text
 
 from . import files_utils
+from . import logging_utils
 from .muzlib import Muzlib, SearchType
 
 
@@ -352,6 +353,7 @@ def main():
 
     # Parse arguments
     args = process_arguments()
+    logging_utils.configure_file_logging()
 
     # Start console
     console = Console()
@@ -368,13 +370,14 @@ def main():
     # Get audio format
     if not args.audio_format and not args.non_interactive:
         args.audio_format = ask_audio_format(console)
-    else:
+    elif not args.audio_format:
         args.audio_format = "opus"
     
 
     # Try to init Muzlib
     try:
-        ml = Muzlib(library_path.strip(), audio_format=args.audio_format)
+        # Absolute, so downloaded files can be printed as file:// links
+        ml = Muzlib(os.path.abspath(library_path.strip()), audio_format=args.audio_format)
     except Exception as e:
         console.print(Panel(f"[red]Could not open library:[/red] {e}", border_style="red"))
         return

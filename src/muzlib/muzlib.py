@@ -30,6 +30,8 @@ from .tag_utils import tag_utils
 from . import logging_utils
 from . import files_utils
 from . import text_utils
+from .errors import DownloadError, LibraryError
+from .progress import DownloadProgress, Stage
 
 
 def _get_image(url:str, retries=3, delay=1) -> str:
@@ -59,7 +61,7 @@ def _get_image(url:str, retries=3, delay=1) -> str:
 
         time.sleep(delay)
 
-    logging_utils.logging.warning(f"Failed to download image. Status code: {response.status_code}")
+    logging_utils.logger.warning(f"Failed to download image. Status code: {response.status_code}")
     return ''
 
 
@@ -135,16 +137,31 @@ class Muzlib():
 
     Args:
         library_path (str): The root directory where downloaded music will be stored.
-        audio_format (str, optional): The preferred audio format (e.g. "opus", "m4a", "mp3"). Defaults to "m4a".
+        audio_format (str, optional): The preferred audio format (e.g. "opus", "m4a", "mp3"). Defaults to "opus".
         skip_downloaded (bool, optional): If True, skips downloading tracks already present in the local database. Defaults to False.
+        cookie_file (str, optional): Netscape-format cookies file passed to yt-dlp, which also
+            saves updated cookies back to it. Defaults to the cookies file bundled with muzlib.
+        ydl_options (dict, optional): Extra yt-dlp options that override muzlib's defaults,
+            e.g. `{"js_runtimes": {"quickjs": {"path": "/path/to/qjs"}}}`. Defaults to None.
+        progress_hook (callable, optional): Called with a `DownloadProgress` event while each
+            track is downloaded, converted and tagged. Called from the downloading thread.
+            Defaults to None.
+
+    Raises:
+        LibraryError: If the library directory or its metadata files can't be created or read.
     """
-    def __init__(self, library_path: str, audio_format="opus", skip_downloaded=False):
+    def __init__(self, library_path: str, audio_format="opus", skip_downloaded=False, *,
+                 cookie_file: str | None = None, ydl_options: dict | None = None,
+                 progress_hook=None):
 
 
         self.extension = "." + audio_format.lower()
-
+        self.progress_hook = progress_hook
+        self._converting_track_id = None
 
         current_dir = os.path.dirname(os.path.abspath(__file__))
+        if cookie_file is None:
+            cookie_file = os.path.join(current_dir, 'assets', 'cookies.txt')
 
         self.ydl_opts = {
             'format': 'bestaudio',
@@ -153,7 +170,9 @@ class Muzlib():
             'noprogress': True,
             'quiet': True,
             'no_warnings': True,
-            'cookiefile': os.path.join(current_dir, 'assets','cookies.txt')
+            'cookiefile': cookie_file,
+            'progress_hooks': [self._on_ydl_progress],
+            'postprocessor_hooks': [self._on_ydl_postprocessor],
         }
 
         if audio_format == 'opus':
@@ -180,6 +199,8 @@ class Muzlib():
                 'preferredquality': '0',   # or '320'
             }]
 
+        self.ydl_opts.update(ydl_options or {})
+
         self.use_db = skip_downloaded
 
         self.info_path = '.muzlib'
@@ -191,10 +212,12 @@ class Muzlib():
         self._backup_path_prefix = "muzlib_backup_"
         self.missing_path = "missing.json"
 
-        self._init_library()
-
-        self.db = {}
-        self.__load_db()
+        try:
+            self._init_library()
+            self.db = {}
+            self.__load_db()
+        except (OSError, ValueError) as e:
+            raise LibraryError(f"Could not open library at {library_path}: {e}") from e
 
         self.ytmusic = YTMusic()
         self.ydl = yt_dlp.YoutubeDL(self.ydl_opts)
@@ -214,11 +237,8 @@ class Muzlib():
         self.library_path = os.path.join(self.library_path, '')
 
         # Create the directory
-        try:
-            os.makedirs(self.library_path, exist_ok=True)
-            logging_utils.logging.debug(f"Folders created successfully at: {self.library_path}")
-        except OSError as e:
-            logging_utils.logging.error(f"Error creating folders: {e}")
+        os.makedirs(self.library_path, exist_ok=True)
+        logging_utils.logger.debug(f"Folders created successfully at: {self.library_path}")
 
         self.ydl_opts['outtmpl'] = os.path.join(self.tmp_path, self.ydl_opts['outtmpl'])
 
@@ -273,7 +293,7 @@ class Muzlib():
             if counterpart and counterpart.get('videoType') == 'MUSIC_VIDEO_TYPE_ATV':
                 return counterpart['videoId']
         except Exception as e:
-            logging_utils.logging.debug(f"Failed to fetch watch playlist for {video_id}: {e}")
+            logging_utils.logger.debug(f"Failed to fetch watch playlist for {video_id}: {e}")
 
         title = text_utils.trackname_remove_unnecessary(track['title']).lower()
         artists = {artist['name'].strip().lower() for artist in track['artists']}
@@ -281,7 +301,7 @@ class Muzlib():
         try:
             results = self.ytmusic.search(f"{', '.join(artists)} {title}", filter="songs", limit=10)
         except Exception as e:
-            logging_utils.logging.warning(f"Failed to search audio track for {video_id}: {e}")
+            logging_utils.logger.warning(f"Failed to search audio track for {video_id}: {e}")
             return None
 
         candidates = [
@@ -292,7 +312,7 @@ class Muzlib():
             and artists & {artist['name'].strip().lower() for artist in song.get('artists', [])}
         ]
         if not candidates:
-            logging_utils.logging.warning(f"No audio track found for music video {video_id} ({track['title']}), downloading video audio")
+            logging_utils.logger.warning(f"No audio track found for music video {video_id} ({track['title']}), downloading video audio")
             return None
 
         duration = track.get('duration_seconds') or 0
@@ -300,7 +320,7 @@ class Muzlib():
             (song.get('album') or {}).get('id') != ytm_album_id,
             abs((song.get('duration_seconds') or 0) - duration),
         ))
-        logging_utils.logging.info(f"Replaced music video {video_id} with audio track {best['videoId']} ({track['title']})")
+        logging_utils.logger.info(f"Replaced music video {video_id} with audio track {best['videoId']} ({track['title']})")
         return best['videoId']
 
     def _get_album_metadata(self, ytm_album_id: str, single_id: str = None, single_name: str = None) -> dict:
@@ -398,9 +418,7 @@ class Muzlib():
                 song_artists_str = ", ".join(song_artists)
                 result['title'] = song_artists_str + " - " + result['title']
             else:
-                logging_utils.logging.error(f"Invalid search type: {search_type}")
-                print(f"Invalid search type: {search_type}")
-                yield None
+                raise ValueError(f"Invalid search type: {search_type}")
 
             yield result
 
@@ -460,8 +478,7 @@ class Muzlib():
         elif search_type == SearchType.SONG:
             yield from self._get_album_metadata(search_result['album']['id'], single_id=search_result['videoId'], single_name=search_result['title'])
         else:
-            logging_utils.logging.error(f"Invalid search type: {search_type}")
-            print(f"Invalid search type: {search_type}")
+            raise ValueError(f"Invalid search type: {search_type}")
 
     def _get_discography_by_artist_id(self, artist_id:str) -> dict:
         """
@@ -541,33 +558,39 @@ class Muzlib():
         for track_info in track_metadata:
             self.download_by_track_info(track_info)
 
-    def download_by_track_info(self, track_info: dict):
+    def download_track(self, track_info: dict) -> str | None:
         """
         Downloads a track using yt-dlp, applies ID3/Vorbis tags, and moves it 
         to the structured library folder.
 
         If the download fails, the track is logged in a `missing.json` file 
-        for future review.
+        for future review and a `DownloadError` is raised.
 
         Args:
             track_info (dict): The populated metadata dictionary for the target track.
 
         Returns:
-            str or None: The final saved path of the audio file, or None if skipped/failed.
+            str or None: The final saved path of the audio file, or None if skipped
+                (no track ID, or already downloaded while `skip_downloaded` is on).
+
+        Raises:
+            DownloadError: If downloading, tagging or moving the track failed.
         """
+        track_id = track_info.get('ytm_id','')
+        if not track_id:
+            return None
+
+        if self.use_db and track_id in self.db:
+            return None
+
         try:
-            track_id = track_info.get('ytm_id','')
-            if not track_id:
-                return None
-
-            if self.use_db and track_id in self.db:
-                return None
-
+            self._converting_track_id = None
             self.__download_track_youtube(track_id)
 
             file_path = os.path.join(self.tmp_path, f"{track_id}{self.extension}")
 
             # Add tag to the track
+            self._report_progress(DownloadProgress(track_id, Stage.TAGGING))
             tag_utils.add_tag(file_path,track_info)
 
             # Rename and move track
@@ -576,25 +599,79 @@ class Muzlib():
             # Save database
             self.db[track_id] = track_info['track_artists_str'] + " - " + track_info['track_name']
             self.__write_db()
-
-            return new_path
         except Exception as e:
-            missing_path = os.path.join(self.library_path, self.missing_path)
+            self.__add_missing(track_info)
+            message = f"Error downloading track {track_info.get('track_name','Unknown')} with id {track_id}: {e}"
+            logging_utils.logger.error(message)
+            raise DownloadError(message, track_info) from e
 
-            if os.path.exists(missing_path):
-                with open(missing_path, "r", encoding="utf-8") as file:
-                    missing_track_metadata = json.load(file)
-                missing_track_metadata.append(track_info)
-            else:
-                missing_track_metadata = [track_info]
+        self._report_progress(DownloadProgress(track_id, Stage.DONE))
+        return new_path
 
-            with open(missing_path, "w", encoding="utf-8") as file:
-                json.dump(missing_track_metadata, file, indent=4, ensure_ascii=False)
+    def download_by_track_info(self, track_info: dict):
+        """
+        Same as `download_track`, but prints download errors instead of raising them.
 
-            logging_utils.logging.error(f"Error downloading track {track_info.get('track_name','Unknown')} with id {track_info.get('ytm_id','Unknown')}: {e}")
-            print(f"Error downloading track {track_info.get('track_name','Unknown')} with id {track_info.get('ytm_id','Unknown')}: {e}")
+        Kept for front-ends written against the original API.
 
+        Args:
+            track_info (dict): The populated metadata dictionary for the target track.
+
+        Returns:
+            str or None: The final saved path of the audio file, or None if skipped/failed.
+        """
+        try:
+            return self.download_track(track_info)
+        except DownloadError as e:
+            print(e)
             return None
+
+    def __add_missing(self, track_info: dict):
+        """
+        Appends a track that failed to download to the library's `missing.json` file.
+
+        Args:
+            track_info (dict): The metadata of the track that failed.
+        """
+        missing_path = os.path.join(self.library_path, self.missing_path)
+
+        if os.path.exists(missing_path):
+            with open(missing_path, "r", encoding="utf-8") as file:
+                missing_track_metadata = json.load(file)
+            missing_track_metadata.append(track_info)
+        else:
+            missing_track_metadata = [track_info]
+
+        with open(missing_path, "w", encoding="utf-8") as file:
+            json.dump(missing_track_metadata, file, indent=4, ensure_ascii=False)
+
+    def _report_progress(self, event: DownloadProgress):
+        """Passes a progress event to the `progress_hook`, if one was given."""
+        if self.progress_hook is not None:
+            self.progress_hook(event)
+
+    def _on_ydl_progress(self, status: dict):
+        """Translates yt-dlp download progress into `DownloadProgress` events."""
+        if status.get('status') != 'downloading':
+            return
+        self._report_progress(DownloadProgress(
+            track_id=status.get('info_dict', {}).get('id', ''),
+            stage=Stage.DOWNLOADING,
+            downloaded_bytes=status.get('downloaded_bytes'),
+            total_bytes=status.get('total_bytes') or status.get('total_bytes_estimate'),
+        ))
+
+    def _on_ydl_postprocessor(self, status: dict):
+        """
+        Translates the start of yt-dlp post-processing (FFmpeg) into a `DownloadProgress` event.
+
+        yt-dlp runs several post-processors per track, so only the first one is reported.
+        """
+        track_id = status.get('info_dict', {}).get('id', '')
+        if status.get('status') != 'started' or track_id == self._converting_track_id:
+            return
+        self._converting_track_id = track_id
+        self._report_progress(DownloadProgress(track_id=track_id, stage=Stage.CONVERTING))
 
     def __move_downloaded_track(self, track_id: str, track_info: dict) -> str:
         """
