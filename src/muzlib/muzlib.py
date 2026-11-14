@@ -140,7 +140,8 @@ class Muzlib():
         audio_format (str, optional): The preferred audio format (e.g. "opus", "m4a", "mp3"). Defaults to "opus".
         skip_downloaded (bool, optional): If True, skips downloading tracks already present in the local database. Defaults to False.
         cookie_file (str, optional): Netscape-format cookies file passed to yt-dlp, which also
-            saves updated cookies back to it. Defaults to the cookies file bundled with muzlib.
+            saves updated cookies back to it. Defaults to None (no cookies): with cookies
+            yt-dlp switches to YouTube clients that currently fail with HTTP 403.
         ydl_options (dict, optional): Extra yt-dlp options that override muzlib's defaults,
             e.g. `{"js_runtimes": {"quickjs": {"path": "/path/to/qjs"}}}`. Defaults to None.
         progress_hook (callable, optional): Called with a `DownloadProgress` event while each
@@ -159,10 +160,6 @@ class Muzlib():
         self.progress_hook = progress_hook
         self._converting_track_id = None
 
-        current_dir = os.path.dirname(os.path.abspath(__file__))
-        if cookie_file is None:
-            cookie_file = os.path.join(current_dir, 'assets', 'cookies.txt')
-
         self.ydl_opts = {
             'format': 'bestaudio',
             'outtmpl': '%(id)s.%(ext)s',
@@ -170,7 +167,6 @@ class Muzlib():
             'noprogress': True,
             'quiet': True,
             'no_warnings': True,
-            'cookiefile': cookie_file,
             'progress_hooks': [self._on_ydl_progress],
             'postprocessor_hooks': [self._on_ydl_postprocessor],
         }
@@ -199,6 +195,8 @@ class Muzlib():
                 'preferredquality': '0',   # or '320'
             }]
 
+        if cookie_file is not None:
+            self.ydl_opts['cookiefile'] = cookie_file
         self.ydl_opts.update(ydl_options or {})
 
         self.use_db = skip_downloaded

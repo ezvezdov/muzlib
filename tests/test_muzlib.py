@@ -155,11 +155,11 @@ class TestMuzlibPort:
         assert opts["retries"] == 1
         assert opts["format"] == "bestaudio[acodec=opus]/bestaudio"
 
-    def test_default_cookie_file_is_bundled(self, make_muzlib):
-        """Without a cookie file, the one shipped with muzlib is used (original behaviour)."""
+    def test_no_cookies_by_default(self, make_muzlib):
+        """Without a cookie file, yt-dlp gets no cookies at all."""
         make_muzlib()
         opts = self.mock_ydl_class.call_args[0][0]
-        assert opts["cookiefile"].endswith(os.path.join("muzlib", "assets", "cookies.txt"))
+        assert "cookiefile" not in opts
 
     def test_unusable_library_raises_library_error(self, tmp_path):
         """A library path that can't be created raises LibraryError instead of failing later."""
