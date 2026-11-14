@@ -65,6 +65,11 @@ def _get_image(url:str, retries=3, delay=1) -> str:
     return ''
 
 
+def _join_query(artist_name: str, title: str) -> str:
+    """Joins the non-empty search terms, so a free-text search has no dangling separator."""
+    return " – ".join(part for part in (artist_name, title) if part)
+
+
 def _init_track_info():
     """
     Initializes and returns a standardized dictionary for storing track metadata.
@@ -384,9 +389,9 @@ class Muzlib():
         if search_type == SearchType.ARTIST:
             search_query = artist_name
         elif search_type == SearchType.ALBUM:
-            search_query = f"{artist_name} – {album_name}"
+            search_query = _join_query(artist_name, album_name)
         elif search_type == SearchType.SONG:
-            search_query = f"{artist_name} – {song_name}"
+            search_query = _join_query(artist_name, song_name)
 
         return self.ytmusic.search(search_query, filter=search_type.value, limit=20)
 

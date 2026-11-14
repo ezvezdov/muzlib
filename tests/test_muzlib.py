@@ -93,6 +93,10 @@ class TestMuzlibClass:
         muzlib_instance.search(SearchType.SONG, artist_name="Daft Punk", song_name="Get Lucky")
         muzlib_instance.ytmusic.search.assert_called_with("Daft Punk – Get Lucky", filter="songs", limit=20)
 
+        # Free-text SONG search (one search box, no separate title)
+        muzlib_instance.search(SearchType.SONG, artist_name="daft punk get lucky")
+        muzlib_instance.ytmusic.search.assert_called_with("daft punk get lucky", filter="songs", limit=20)
+
     def test_get_download_summary_album(self, muzlib_instance):
         """Test that track counts are correctly extracted for an album[cite: 1]."""
         # Arrange
