@@ -72,6 +72,21 @@ def _join_query(artist_name: str, title: str) -> str:
     return " – ".join(part for part in (artist_name, title) if part)
 
 
+def _strip_video_suffix(title: str) -> str:
+    """Removes "(Official Video)", "[Official Audio]", "(Lyric Video)" and the like from a title."""
+    return re.sub(r"\s*[(\[](?:official\s+)?(?:music\s+|lyrics?\s+)?(?:video|audio|visuali[sz]er)[)\]]",
+                  "", title, flags=re.I)
+
+
+def _same_song(a: dict, b: dict) -> bool:
+    """True if two search results have the same cleaned-up title and share an artist."""
+    def title(result):
+        return text_utils.trackname_remove_unnecessary(_strip_video_suffix(result.get('title', ''))).strip().lower()
+    def artists(result):
+        return {artist['name'].strip().lower() for artist in result.get('artists') or [] if artist.get('name')}
+    return title(a) == title(b) and bool(artists(a) & artists(b))
+
+
 def _init_track_info():
     """
     Initializes and returns a standardized dictionary for storing track metadata.
@@ -399,6 +414,84 @@ class Muzlib():
 
         return self.ytmusic.search(search_query, filter=search_type.value, limit=20)
 
+    def search_all(self, query: str) -> list[tuple[SearchType, dict]]:
+        """
+        Searches songs, albums and artists at once, in YouTube Music's own order.
+
+        Uses YouTube Music's unfiltered search (its "All" results), so the ranking is
+        YouTube Music's: the top result first, then the rest by relevance and popularity.
+        Only what muzlib can download is kept: songs, albums and artists, plus the top
+        result when it's an official music video (downloaded as its album track).
+        Playlists, podcasts, episodes and other videos are left out.
+
+        Songs in these results don't say which album they're on; `get_track_info` looks
+        it up when the song is downloaded.
+
+        Args:
+            query (str): Free-text search terms.
+
+        Returns:
+            list: `(search_type, result)` pairs, best first. Each result can be passed to
+                `go_though_search_results`, `get_download_summary` and `get_track_info`
+                with its search type, like the results of `search`.
+        """
+        results = []
+        seen = set()
+        top_artist = None
+        # Songs listed under a top-result artist come without artist names
+        filling_top_artist_songs = False
+        for item in self.ytmusic.search(query, limit=20):
+            result_type = item.get('resultType')
+            is_top = item.get('category') == 'Top result'
+            if (result_type == 'video' and is_top
+                    and item.get('videoType') in ('MUSIC_VIDEO_TYPE_OMV', 'MUSIC_VIDEO_TYPE_ATV')):
+                result_type = 'song'
+            search_type = {'song': SearchType.SONG, 'album': SearchType.ALBUM,
+                           'artist': SearchType.ARTIST}.get(result_type)
+            if search_type is None:
+                filling_top_artist_songs = False
+                continue
+
+            result = dict(item)
+            artists = result.get('artists') or []
+            if search_type == SearchType.ARTIST:
+                # The top-result artist has its name and ID only under 'artists'
+                if not result.get('browseId') and artists:
+                    result['browseId'] = artists[0].get('id')
+                if not result.get('artist') and artists:
+                    result['artist'] = artists[0].get('name')
+                key = result.get('browseId')
+                filling_top_artist_songs = bool(is_top and key and result.get('artist'))
+                if filling_top_artist_songs:
+                    top_artist = {'name': result['artist'], 'id': key}
+                if not result.get('artist'):
+                    continue
+            else:
+                if search_type == SearchType.SONG:
+                    key = result.get('videoId')
+                    if not artists and filling_top_artist_songs:
+                        artists = [top_artist]
+                    else:
+                        filling_top_artist_songs = False
+                else:
+                    key = result.get('browseId')
+                    filling_top_artist_songs = False
+                result['artists'] = artists
+
+            if not key or key in seen:
+                continue
+            seen.add(key)
+            results.append((search_type, result, result_type != item.get('resultType')))
+
+        # A top-result music video is usually listed again as a song: put the song first instead
+        if results and results[0][2]:
+            video = results[0][1]
+            same = next((i for i, (st, result, _) in enumerate(results[1:], start=1)
+                         if st == SearchType.SONG and _same_song(video, result)), None)
+            if same is not None:
+                results[0] = results.pop(same)
+        return [(search_type, result) for search_type, result, _ in results]
+
     def go_though_search_results(self, search_results: list[dict], search_type: SearchType) -> dict:
         """
         Formats and yields search results based on the search type.
@@ -489,9 +582,8 @@ class Muzlib():
             track = counterpart
         if not track.get('album'):
             # No counterpart given: search for the song the way album music videos are replaced
-            title = re.sub(r"\s*[(\[](?:official\s+)?(?:music\s+|lyrics?\s+)?(?:video|audio|visuali[sz]er)[)\]]",
-                           "", track['title'], flags=re.I)
-            audio_id = self._find_audio_counterpart({**track, 'title': title}, ytm_album_id=None)
+            audio_id = self._find_audio_counterpart({**track, 'title': _strip_video_suffix(track['title'])},
+                                                    ytm_album_id=None)
             if audio_id:
                 track = self.ytmusic.get_watch_playlist(audio_id, limit=1)['tracks'][0]
         if not track.get('album'):
@@ -555,6 +647,9 @@ class Muzlib():
         elif search_type == SearchType.ALBUM:
             yield from self._get_album_metadata(search_result['browseId'])
         elif search_type == SearchType.SONG:
+            if not search_result.get('album'):
+                # Results of search_all don't say which album a song is on
+                search_result = self._resolve_song(search_result['videoId'])
             yield from self._get_album_metadata(search_result['album']['id'], single_id=search_result['videoId'], single_name=search_result['title'])
         else:
             raise ValueError(f"Invalid search type: {search_type}")
