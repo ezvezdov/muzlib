@@ -16,8 +16,9 @@ from . import logging_utils
 from .errors import LinkError
 from .muzlib import Muzlib, SearchType
 
-# Value of the "By link" choice in the download-type menu
-BY_LINK = "link"
+# The "By link" choice of the download-type menu. Only a menu choice, not a SearchType:
+# a link resolves to an artist, album or song (see Muzlib.resolve_link).
+LINK_CHOICE = "link"
 
 
 class TimeColumn(ProgressColumn):
@@ -168,7 +169,7 @@ def ask_audio_format(console: Console) -> str:
 
     return audio_format
 
-def ask_search_type(console: Console, download_type: str) -> SearchType:
+def ask_search_type(console: Console, download_type: str) -> SearchType | str | None:
     """
     Determines the target search scope either via pre-defined arguments or interactive prompt.
 
@@ -186,7 +187,7 @@ def ask_search_type(console: Console, download_type: str) -> SearchType:
 
     Returns:
         SearchType, str or None: The selected search scope as a `SearchType` Enum, or
-            `BY_LINK` if the user wants to paste a link. Returns `None` if the user
+            `LINK_CHOICE` if the user wants to paste a link. Returns `None` if the user
             cancels the interactive prompt.
     """
     if download_type:
@@ -199,7 +200,7 @@ def ask_search_type(console: Console, download_type: str) -> SearchType:
             questionary.Choice("Complete discography", value=SearchType.ARTIST),
             questionary.Choice("Specific album",       value=SearchType.ALBUM),
             questionary.Choice("Specific song",       value=SearchType.SONG),
-            questionary.Choice("By link (song, album or artist)", value=BY_LINK),
+            questionary.Choice("By link (song, album or artist)", value=LINK_CHOICE),
         ]
     ).ask()
 
@@ -454,11 +455,11 @@ def main():
         return
 
     # Interactive menu for search type (a --link already says what to download)
-    search_type = BY_LINK if args.link else ask_search_type(console, args.download_type)
+    search_type = LINK_CHOICE if args.link else ask_search_type(console, args.download_type)
     if search_type is None:
         return
 
-    if search_type == BY_LINK:
+    if search_type == LINK_CHOICE:
         resolved = resolve_link(ml, console, args.link, args.non_interactive)
         if resolved is None:
             return
