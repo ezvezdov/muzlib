@@ -359,6 +359,10 @@ class Muzlib():
         """
 
         album_details = self.ytmusic.get_album(ytm_album_id)
+        # A single track is found by its video ID; by title only if the ID isn't on the album
+        # (titles alone can match several tracks, e.g. "Intro" and "Intro (Reprise)")
+        single_id_on_album = single_id is not None and any(
+            track.get('videoId') == single_id for track in album_details['tracks'])
         for track in album_details['tracks']:
             track_info = _init_track_info()
             track_info['ytm_id'] = track['videoId']
@@ -366,7 +370,10 @@ class Muzlib():
 
             # Single downloading
             if not single_name is None and not single_id is None and len(album_details['tracks']) > 1:
-                if not track['title'] in single_name and track_info['ytm_id'] != single_id:
+                if single_id_on_album:
+                    if track_info['ytm_id'] != single_id:
+                        continue
+                elif not track['title'] in single_name:
                     continue
             # Albums sometimes contain music video clips instead of audio tracks
             if track.get('videoType') != 'MUSIC_VIDEO_TYPE_ATV':
@@ -653,6 +660,64 @@ class Muzlib():
             yield from self._get_album_metadata(search_result['album']['id'], single_id=search_result['videoId'], single_name=search_result['title'])
         else:
             raise ValueError(f"Invalid search type: {search_type}")
+
+    def list_tracks(self, search_result: dict, search_type: SearchType) -> list[dict]:
+        """
+        Lists the songs a search result covers, without downloading them or fetching lyrics.
+
+        Lets front-ends queue an album or an artist's discography track by track. Each
+        track is a SONG result (with 'videoId', 'title', 'name', 'artists', 'album' and
+        'thumbnails') that can be passed to `get_track_info` like a song search result.
+        For an artist, a song released both on an album and as a single is listed once,
+        from the album.
+
+        Args:
+            search_result (dict): A result of `search`, `search_all` or `resolve_link`.
+            search_type (SearchType): Its type.
+
+        Returns:
+            list: The songs, in album order (albums before singles for an artist).
+        """
+        if search_type == SearchType.SONG:
+            return [search_result]
+        if search_type == SearchType.ALBUM:
+            return self._album_tracks(search_result['browseId'])
+        if search_type != SearchType.ARTIST:
+            raise ValueError(f"Invalid search type: {search_type}")
+
+        tracks = []
+        seen_ids = set()
+        seen_songs = set()
+        artist_details = self.ytmusic.get_artist(search_result['browseId'])
+        for audio_type in ["albums", "singles"]:
+            if audio_type not in artist_details:
+                continue
+            albums = artist_details[audio_type]['results']
+            if artist_details[audio_type]['browseId']:
+                albums = self.ytmusic.get_artist_albums(artist_details[audio_type]['browseId'], params=None, limit=None)
+            for album in albums:
+                for track in self._album_tracks(album['browseId']):
+                    song = (text_utils.trackname_remove_unnecessary(track['title']).strip().lower(),
+                            frozenset(artist['name'].strip().lower() for artist in track['artists']))
+                    if track['videoId'] in seen_ids or song in seen_songs:
+                        continue
+                    seen_ids.add(track['videoId'])
+                    seen_songs.add(song)
+                    tracks.append(track)
+        return tracks
+
+    def _album_tracks(self, album_id: str) -> list[dict]:
+        """The playable tracks of an album as SONG results (see `list_tracks`)."""
+        album = self.ytmusic.get_album(album_id)
+        album_ref = {'id': album_id, 'name': album['title']}
+        tracks = []
+        for track in album['tracks']:
+            if not track.get('videoId'):
+                continue  # not available
+            tracks.append({'videoId': track['videoId'], 'title': track['title'], 'name': track['title'],
+                           'artists': track.get('artists') or album.get('artists') or [],
+                           'album': album_ref, 'thumbnails': album.get('thumbnails') or []})
+        return tracks
 
     def _get_discography_by_artist_id(self, artist_id:str) -> dict:
         """
