@@ -24,3 +24,11 @@ class DownloadError(MuzlibError):
     def __init__(self, message: str, track_info: dict):
         super().__init__(message)
         self.track_info = track_info
+
+
+class LinkError(MuzlibError):
+    """A link isn't a recognised YouTube Music link, or what it points to can't be found."""
+
+
+class UnsupportedLinkError(LinkError):
+    """A recognised link to something muzlib can't download yet (e.g. a playlist)."""

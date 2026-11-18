@@ -15,6 +15,7 @@ Key Features:
 """
 
 import os
+import re
 import json
 import time
 import shutil
@@ -30,7 +31,8 @@ from .tag_utils import tag_utils
 from . import logging_utils
 from . import files_utils
 from . import text_utils
-from .errors import DownloadError, LibraryError
+from . import links
+from .errors import DownloadError, LibraryError, LinkError
 from .progress import DownloadProgress, Stage
 
 
@@ -426,6 +428,73 @@ class Muzlib():
                 raise ValueError(f"Invalid search type: {search_type}")
 
             yield result
+
+    def resolve_link(self, link: str) -> tuple[SearchType, dict]:
+        """
+        Looks up what a YouTube Music / YouTube link points to.
+
+        The result can be passed to `get_download_summary` and `get_track_info` like a
+        selected search result; its 'title' is formatted like `go_though_search_results`.
+
+        Args:
+            link (str): A link to a song, an album or an artist (see `muzlib.links`).
+
+        Returns:
+            tuple: The `SearchType` (SONG, ALBUM or ARTIST) and the result dictionary.
+
+        Raises:
+            UnsupportedLinkError: The link points to a playlist.
+            LinkError: The link isn't recognised, or YouTube Music has nothing at it.
+        """
+        parsed = links.parse_link(link)
+        try:
+            if parsed.type == links.LinkType.ARTIST:
+                return SearchType.ARTIST, self._resolve_artist(parsed.id)
+            if parsed.type == links.LinkType.ALBUM:
+                return SearchType.ALBUM, self._resolve_album(parsed.id)
+            return SearchType.SONG, self._resolve_song(parsed.id)
+        except LinkError:
+            raise
+        except Exception as e:
+            logging_utils.logger.warning(f"Failed to resolve link {link}: {e}")
+            raise LinkError(f"Couldn't find this {parsed.type.value} on YouTube Music: {link}") from e
+
+    def _resolve_artist(self, channel_id: str) -> dict:
+        artist = self.ytmusic.get_artist(channel_id)
+        return {'browseId': artist.get('channelId') or channel_id, 'artist': artist['name'], 'title': artist['name']}
+
+    def _resolve_album(self, album_id: str) -> dict:
+        if album_id.startswith(links.ALBUM_PLAYLIST_PREFIX):
+            browse_id = self.ytmusic.get_album_browse_id(album_id)
+            if not browse_id:
+                raise LinkError(f"Couldn't find the album for playlist {album_id}")
+            album_id = browse_id
+        album = self.ytmusic.get_album(album_id)
+        album_artists_str = ", ".join(artist['name'] for artist in album['artists'])
+        return {'browseId': album_id, 'artists': album['artists'],
+                'title': f"{album_artists_str} - {album['title']}"}
+
+    def _resolve_song(self, video_id: str) -> dict:
+        tracks = self.ytmusic.get_watch_playlist(video_id, limit=1)['tracks']
+        if not tracks:
+            raise LinkError(f"Couldn't find song {video_id}")
+        track = tracks[0]
+        # A music video has no album; its audio-only counterpart usually does
+        counterpart = track.get('counterpart')
+        if not track.get('album') and counterpart and counterpart.get('album'):
+            track = counterpart
+        if not track.get('album'):
+            # No counterpart given: search for the song the way album music videos are replaced
+            title = re.sub(r"\s*[(\[](?:official\s+)?(?:music\s+|lyrics?\s+)?(?:video|audio|visuali[sz]er)[)\]]",
+                           "", track['title'], flags=re.I)
+            audio_id = self._find_audio_counterpart({**track, 'title': title}, ytm_album_id=None)
+            if audio_id:
+                track = self.ytmusic.get_watch_playlist(audio_id, limit=1)['tracks'][0]
+        if not track.get('album'):
+            raise LinkError(f"This video isn't a song on YouTube Music (it has no album): {video_id}")
+        artists_str = ", ".join(artist['name'] for artist in track['artists'])
+        return {'videoId': track['videoId'], 'album': track['album'], 'artists': track['artists'],
+                'title': f"{artists_str} - {track['title']}"}
 
     def get_download_summary(self, search_result:dict, search_type: SearchType) -> int:
         """

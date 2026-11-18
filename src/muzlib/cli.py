@@ -13,7 +13,11 @@ from rich.text import Text
 
 from . import files_utils
 from . import logging_utils
+from .errors import LinkError
 from .muzlib import Muzlib, SearchType
+
+# Value of the "By link" choice in the download-type menu
+BY_LINK = "link"
 
 
 class TimeColumn(ProgressColumn):
@@ -81,12 +85,22 @@ def process_arguments():
         help="Target album's title. Use alongside --artist when --download_type is 'album'.")
     parser.add_argument("--song", type=str, default="",
         help="Target song's title. Use alongside --artist when --download_type is 'song'.")
+    parser.add_argument("--link", type=str, default="",
+        help="Download what a YouTube Music link points to: a song, an album or an artist. "
+             "Replaces --download_type, --artist, --album and --song. Playlists aren't supported yet.")
+    parser.add_argument("--no_cookies", action="store_true",
+        help="Download without cookies instead of the cookies bundled with muzlib.")
+
     parser.add_argument("--non_interactive", action="store_true",
         help="Bypass all user prompts and automatically download the top search result. Requires --download_type to be set.")
     args = parser.parse_args()
 
-    if args.non_interactive and not args.download_type:
-        print("Error: --non_interactive flag requires at least --download_type to be specified.")
+    if args.link and (args.download_type or args.artist or args.album or args.song):
+        print("Error: --link can't be combined with --download_type, --artist, --album or --song.")
+        sys.exit(1)
+
+    if args.non_interactive and not args.download_type and not args.link:
+        print("Error: --non_interactive flag requires --download_type or --link to be specified.")
         sys.exit(1)
 
     return args
@@ -171,8 +185,9 @@ def ask_search_type(console: Console, download_type: str) -> SearchType:
             to trigger the interactive menu.
 
     Returns:
-        SearchType or None: The selected search scope as a `SearchType` Enum. 
-            Returns `None` if the user cancels the interactive prompt.
+        SearchType, str or None: The selected search scope as a `SearchType` Enum, or
+            `BY_LINK` if the user wants to paste a link. Returns `None` if the user
+            cancels the interactive prompt.
     """
     if download_type:
         return SearchType(f"{download_type}s")
@@ -184,6 +199,7 @@ def ask_search_type(console: Console, download_type: str) -> SearchType:
             questionary.Choice("Complete discography", value=SearchType.ARTIST),
             questionary.Choice("Specific album",       value=SearchType.ALBUM),
             questionary.Choice("Specific song",       value=SearchType.SONG),
+            questionary.Choice("By link (song, album or artist)", value=BY_LINK),
         ]
     ).ask()
 
@@ -228,6 +244,60 @@ def ask_search_information(search_type: SearchType, args: argparse.Namespace) ->
             song_name = Prompt.ask("[green]Track name[/green]")
 
     return artist_name.strip(), album_name.strip(), song_name.strip()
+
+
+def resolve_link(ml: Muzlib, console: Console, link: str, is_non_interactive: bool) -> tuple | None:
+    """
+    Resolves a link into a search type and a result to download, asking the user if needed.
+
+    With a link from the command line, an invalid link is reported and `None` is
+    returned. Without one (the "By link" menu choice), the user is asked for a link
+    until a valid one is given, and confirms what it points to before downloading.
+
+    Args:
+        ml (Muzlib): The initialized Muzlib instance used to look the link up.
+        console (rich.console.Console): Used for status and error messages.
+        link (str): The link from `--link`, or "" to ask for one.
+        is_non_interactive (bool): If True, never prompts.
+
+    Returns:
+        tuple or None: `(search_type, result)` ready for `execute_download_loop`, or
+            `None` if the user cancelled.
+
+    Raises:
+        SystemExit: With status 1 if the link from the command line is invalid.
+    """
+    ask = not link
+    while True:
+        if ask:
+            link = questionary.text("Link to a song, album or artist:").ask()
+            if link is None:  # Ctrl+C
+                console.print("[yellow]Cancelled.[/yellow]")
+                return None
+            if not link.strip():
+                continue
+
+        try:
+            with console.status("[cyan]Looking up the link…[/cyan]"):
+                search_type, result = ml.resolve_link(link)
+        except LinkError as e:
+            console.print(f"[red]{e}[/red]")
+            if ask:
+                continue
+            sys.exit(1)  # a bad --link is an error for scripts too
+
+        kind = search_type.name.lower()
+        if is_non_interactive:
+            console.print(f"Found {kind}: [bold]{result['title']}[/bold]", highlight=False)
+            return search_type, result
+
+        answer = questionary.confirm(f"Download {kind} \"{result['title']}\"?").ask()
+        if answer:
+            return search_type, result
+        if answer is None or not ask:
+            console.print("[yellow]Cancelled.[/yellow]")
+            return None
+        # "No" after pasting a link: ask for another one
 
 
 def select_from_search_results(ml: Muzlib, search_results: list, search_type: SearchType, is_non_interactive: bool) -> dict:
@@ -377,33 +447,42 @@ def main():
     # Try to init Muzlib
     try:
         # Absolute, so downloaded files can be printed as file:// links
-        ml = Muzlib(os.path.abspath(library_path.strip()), audio_format=args.audio_format)
+        ml = Muzlib(os.path.abspath(library_path.strip()), audio_format=args.audio_format,
+                    ydl_options={"cookiefile": None} if args.no_cookies else None)
     except Exception as e:
         console.print(Panel(f"[red]Could not open library:[/red] {e}", border_style="red"))
         return
 
-    # Interactive menu for search type
-    search_type = ask_search_type(console, args.download_type)
+    # Interactive menu for search type (a --link already says what to download)
+    search_type = BY_LINK if args.link else ask_search_type(console, args.download_type)
     if search_type is None:
         return
 
+    if search_type == BY_LINK:
+        resolved = resolve_link(ml, console, args.link, args.non_interactive)
+        if resolved is None:
+            return
+        search_type, selected_result = resolved
+    else:
+        # Ask for search information
+        artist_name, album_name, song_name = ask_search_information(search_type, args)
 
-    # Ask for search information
-    artist_name, album_name, song_name = ask_search_information(search_type, args)
+        # Search
+        search_results = ml.search(search_type, artist_name=artist_name, album_name=album_name, song_name=song_name)
 
-    # Search
-    search_results = ml.search(search_type, artist_name=artist_name, album_name=album_name, song_name=song_name)
-
-    # Select from search results
-    selected_result = select_from_search_results(ml, search_results, search_type, args.non_interactive)
-    if selected_result is None:
-        console.print("[yellow]No selection made. Exiting.[/yellow]")
-        return
+        # Select from search results
+        selected_result = select_from_search_results(ml, search_results, search_type, args.non_interactive)
+        if selected_result is None:
+            console.print("[yellow]No selection made. Exiting.[/yellow]")
+            return
 
     # Execute download loop
     common_path = execute_download_loop(ml, selected_result, search_type, console)
 
     # Exit message
+    if common_path is None:
+        console.print("[yellow]Nothing was downloaded.[/yellow]")
+        return
     console.print(f"Files are stored at [magenta][link={pathlib.Path(common_path).as_uri()}]{common_path}[/link][/magenta]", highlight=False)
     console.print("[green]✓ Done![/green]")
 
