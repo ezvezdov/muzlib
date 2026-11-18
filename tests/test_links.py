@@ -103,6 +103,7 @@ class TestResolveLink:
 
         assert search_type == SearchType.SONG
         assert result["title"] == "Daft Punk, Pharrell Williams - Get Lucky"
+        assert result["name"] == "Get Lucky"
         assert result["videoId"] == VIDEO and result["album"] == album
         ml.ytmusic.get_watch_playlist.assert_called_once_with(VIDEO, limit=1)
 
@@ -150,6 +151,7 @@ class TestResolveLink:
         assert search_type == SearchType.ALBUM
         assert result["browseId"] == ALBUM
         assert result["title"] == "Daft Punk - Discovery"
+        assert result["name"] == "Discovery"
 
     def test_album_playlist_link_is_converted_to_the_album(self, ml):
         ml.ytmusic.get_album_browse_id.return_value = ALBUM
@@ -166,7 +168,8 @@ class TestResolveLink:
         search_type, result = ml.resolve_link(f"https://music.youtube.com/channel/{CHANNEL}")
 
         assert search_type == SearchType.ARTIST
-        assert result == {"browseId": CHANNEL, "artist": "Daft Punk", "title": "Daft Punk"}
+        assert result == {"browseId": CHANNEL, "artist": "Daft Punk", "title": "Daft Punk",
+                          "name": "Daft Punk", "thumbnails": []}
 
     def test_not_found_becomes_link_error(self, ml):
         ml.ytmusic.get_album.side_effect = Exception("HTTP 400")

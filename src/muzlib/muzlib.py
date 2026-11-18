@@ -435,6 +435,8 @@ class Muzlib():
 
         The result can be passed to `get_download_summary` and `get_track_info` like a
         selected search result; its 'title' is formatted like `go_though_search_results`.
+        It also has 'name' (the plain song, album or artist name) and 'thumbnails'
+        (as returned by ytmusicapi, smallest first).
 
         Args:
             link (str): A link to a song, an album or an artist (see `muzlib.links`).
@@ -461,7 +463,8 @@ class Muzlib():
 
     def _resolve_artist(self, channel_id: str) -> dict:
         artist = self.ytmusic.get_artist(channel_id)
-        return {'browseId': artist.get('channelId') or channel_id, 'artist': artist['name'], 'title': artist['name']}
+        return {'browseId': artist.get('channelId') or channel_id, 'artist': artist['name'], 'title': artist['name'],
+                'name': artist['name'], 'thumbnails': artist.get('thumbnails') or []}
 
     def _resolve_album(self, album_id: str) -> dict:
         if album_id.startswith(links.ALBUM_PLAYLIST_PREFIX):
@@ -472,7 +475,8 @@ class Muzlib():
         album = self.ytmusic.get_album(album_id)
         album_artists_str = ", ".join(artist['name'] for artist in album['artists'])
         return {'browseId': album_id, 'artists': album['artists'],
-                'title': f"{album_artists_str} - {album['title']}"}
+                'title': f"{album_artists_str} - {album['title']}",
+                'name': album['title'], 'thumbnails': album.get('thumbnails') or []}
 
     def _resolve_song(self, video_id: str) -> dict:
         tracks = self.ytmusic.get_watch_playlist(video_id, limit=1)['tracks']
@@ -494,7 +498,8 @@ class Muzlib():
             raise LinkError(f"This video isn't a song on YouTube Music (it has no album): {video_id}")
         artists_str = ", ".join(artist['name'] for artist in track['artists'])
         return {'videoId': track['videoId'], 'album': track['album'], 'artists': track['artists'],
-                'title': f"{artists_str} - {track['title']}"}
+                'title': f"{artists_str} - {track['title']}",
+                'name': track['title'], 'thumbnails': track.get('thumbnail') or track.get('thumbnails') or []}
 
     def get_download_summary(self, search_result:dict, search_type: SearchType) -> int:
         """
