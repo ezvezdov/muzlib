@@ -72,6 +72,11 @@ def _join_query(artist_name: str, title: str) -> str:
     return " – ".join(part for part in (artist_name, title) if part)
 
 
+# How often a track is tried again when YouTube refuses its stream (HTTP 403), and the pause between
+_FORBIDDEN_RETRIES = 2
+_FORBIDDEN_RETRY_DELAY = 1
+
+
 def _strip_video_suffix(title: str) -> str:
     """Removes "(Official Video)", "[Official Audio]", "(Lyric Video)" and the like from a title."""
     return re.sub(r"\s*[(\[](?:official\s+)?(?:music\s+|lyrics?\s+)?(?:video|audio|visuali[sz]er)[)\]]",
@@ -969,8 +974,18 @@ class Muzlib():
         # Construct the URL for YouTube Music
         track_url = f"https://music.youtube.com/watch?v={track_id}"
 
-        # Download using yt-dlp
-        self.ydl.download([track_url])
+        # YouTube now and then refuses the stream address it handed out (HTTP 403);
+        # asking again gets a new one, which usually works
+        for attempt in range(_FORBIDDEN_RETRIES + 1):
+            try:
+                self.ydl.download([track_url])
+                return
+            except yt_dlp.utils.DownloadError as e:
+                if "HTTP Error 403" not in str(e) or attempt == _FORBIDDEN_RETRIES:
+                    raise
+                logging_utils.logger.warning(
+                    f"HTTP 403 for {track_id}, trying again ({attempt + 1}/{_FORBIDDEN_RETRIES})")
+                time.sleep(_FORBIDDEN_RETRY_DELAY)
 
     def __write_db(self):
         """

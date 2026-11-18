@@ -148,6 +148,36 @@ class TestMuzlibPort:
                 f.write(b"audio")
         ml.ydl.download.side_effect = download
 
+    @patch("muzlib.muzlib.time.sleep")
+    def test_forbidden_stream_is_tried_again(self, _sleep, make_muzlib):
+        """YouTube sometimes refuses a stream (HTTP 403); a new attempt gets a new one."""
+        import yt_dlp
+        ml = make_muzlib()
+        ml.ydl.download.side_effect = [yt_dlp.utils.DownloadError("ERROR: unable to download video data: HTTP Error 403: Forbidden"), None]
+
+        ml._Muzlib__download_track_youtube("abc123")
+
+        assert ml.ydl.download.call_count == 2
+
+    @patch("muzlib.muzlib.time.sleep")
+    def test_forbidden_stream_gives_up_after_retries(self, _sleep, make_muzlib):
+        import yt_dlp
+        ml = make_muzlib()
+        ml.ydl.download.side_effect = yt_dlp.utils.DownloadError("HTTP Error 403: Forbidden")
+
+        with pytest.raises(yt_dlp.utils.DownloadError):
+            ml._Muzlib__download_track_youtube("abc123")
+        assert ml.ydl.download.call_count == 3
+
+    def test_other_download_errors_are_not_retried(self, make_muzlib):
+        import yt_dlp
+        ml = make_muzlib()
+        ml.ydl.download.side_effect = yt_dlp.utils.DownloadError("Video unavailable")
+
+        with pytest.raises(yt_dlp.utils.DownloadError):
+            ml._Muzlib__download_track_youtube("abc123")
+        assert ml.ydl.download.call_count == 1
+
     def test_ydl_options_and_cookie_file_override_defaults(self, make_muzlib):
         """Extra yt-dlp options and the cookie file are passed to yt-dlp."""
         runtimes = {"quickjs": {"path": "/bin/qjs"}}
