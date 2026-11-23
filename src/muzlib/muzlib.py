@@ -696,7 +696,7 @@ class Muzlib():
 
     def list_releases(self, search_result: dict) -> list[dict]:
         """
-        Lists an artist's albums and singles, albums first.
+        Lists an artist's releases: albums and EPs first, then singles, each newest first.
 
         Each release is an ALBUM result (with 'browseId', 'title', 'name', 'artists',
         'year', 'type' ("Album", "Single", "EP"...) and 'thumbnails') that can be passed to
@@ -716,8 +716,12 @@ class Muzlib():
                              'name': release.get('title', ''), 'artists': release.get('artists') or artist,
                              'year': release.get('year') or '', 'type': release.get('type') or 'Album',
                              'thumbnails': release.get('thumbnails') or []})
-        # Albums before singles and EPs, otherwise in YouTube Music's order (newest first)
-        return sorted(releases, key=lambda release: release['type'] != 'Album')
+        def year(release):
+            return int(release['year']) if str(release['year']).isdigit() else 0
+
+        # Singles after everything else (albums, EPs...); newest first within each group.
+        # sorted() is stable, so releases from the same year keep YouTube Music's order
+        return sorted(releases, key=lambda release: (release['type'] == 'Single', -year(release)))
 
     def _artist_releases(self, artist_id: str, artist_details: dict = None) -> list[dict]:
         """

@@ -136,3 +136,19 @@ def test_discography_size_counts_each_release_once(ml):
     ml.ytmusic.get_album.return_value = {"trackCount": 10}
 
     assert ml.get_download_summary({"browseId": "UCdaftpunk"}, SearchType.ARTIST) == 20
+
+
+def test_releases_are_newest_first_within_albums_and_singles(ml):
+    ml.ytmusic.get_artist.return_value = {"name": "Daft Punk", "albums": {"browseId": None, "results": [
+        {"browseId": "a1", "title": "Homework", "year": "1997", "type": "Album"},
+        {"browseId": "a2", "title": "Discovery", "year": "2001", "type": "Album"},
+        {"browseId": "e1", "title": "Some EP", "year": "2013", "type": "EP"},
+    ]}, "singles": {"browseId": None, "results": [
+        {"browseId": "s1", "title": "Da Funk", "year": "1995", "type": "Single"},
+        {"browseId": "s2", "title": "Get Lucky", "year": "2013", "type": "Single"},
+        {"browseId": "s3", "title": "Unknown year", "year": "", "type": "Single"},
+    ]}}
+
+    titles = [r["title"] for r in ml.list_releases({"browseId": "UCdaftpunk"})]
+
+    assert titles == ["Some EP", "Discovery", "Homework", "Get Lucky", "Da Funk", "Unknown year"]
