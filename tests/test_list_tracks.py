@@ -168,3 +168,40 @@ def test_releases_carry_youtube_musics_popularity_rank(ml):
     assert releases["Random Access Memories"]["popularity"] == 0
     assert releases["Discovery"]["popularity"] == 1
     assert releases["Get Lucky"]["popularity"] == 0
+
+
+def test_artist_songs_come_from_the_artists_songs_list(ml):
+    ml.ytmusic.get_artist.return_value = {"name": "Daft Punk", "songs": {"browseId": "VLOLAK5uy_songs", "results": []}}
+    ml.ytmusic.get_playlist.return_value = {"tracks": [
+        {"videoId": "v1", "title": "Instant Crush", "artists": DAFT_PUNK, "album": {"name": "RAM", "id": "MPREb_ram"},
+         "thumbnails": [{"url": "ram.jpg"}]},
+        {"videoId": None, "title": "Unavailable", "artists": DAFT_PUNK},
+        {"videoId": "v1", "title": "Instant Crush", "artists": DAFT_PUNK},
+        {"videoId": "v2", "title": "Da Funk", "artists": DAFT_PUNK, "album": None},
+    ]}
+
+    songs = ml.list_artist_songs({"browseId": "UCdaftpunk"})
+
+    ml.ytmusic.get_playlist.assert_called_once_with("VLOLAK5uy_songs", limit=None)
+    assert [s["videoId"] for s in songs] == ["v1", "v2"]
+    assert songs[0] == {"videoId": "v1", "title": "Instant Crush", "name": "Instant Crush", "artists": DAFT_PUNK,
+                        "album": {"name": "RAM", "id": "MPREb_ram"}, "thumbnails": [{"url": "ram.jpg"}]}
+
+
+def test_artist_songs_fall_back_to_the_artist_page(ml):
+    """Artists with few songs have no full list; the page's own songs are used."""
+    page = {"name": "New artist", "songs": {"results": [{"videoId": "v1", "title": "First", "artists": DAFT_PUNK}]}}
+
+    songs = ml.list_artist_songs({"browseId": "UCnew"}, artist_details=page)
+
+    ml.ytmusic.get_artist.assert_not_called()
+    ml.ytmusic.get_playlist.assert_not_called()
+    assert [s["title"] for s in songs] == ["First"]
+
+
+def test_releases_reuse_an_already_fetched_artist_page(ml):
+    ml.ytmusic.get_artist_albums.side_effect = releases_by_params
+
+    ml.list_releases({"browseId": "UCdaftpunk"}, artist_details=ARTIST_PAGE)
+
+    ml.ytmusic.get_artist.assert_not_called()

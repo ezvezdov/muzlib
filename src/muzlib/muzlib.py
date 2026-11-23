@@ -694,7 +694,38 @@ class Muzlib():
                 tracks.append(track)
         return tracks
 
-    def list_releases(self, search_result: dict) -> list[dict]:
+    def list_artist_songs(self, search_result: dict, artist_details: dict = None) -> list[dict]:
+        """
+        Lists an artist's songs, most popular first, as YouTube Music's "Songs" list for them.
+
+        Each song is a SONG result (with 'videoId', 'title', 'name', 'artists', 'album' and
+        'thumbnails') that can be passed to `get_track_info` like a song search result.
+
+        Args:
+            search_result (dict): An ARTIST result of `search`, `search_all` or `resolve_link`.
+            artist_details (dict, optional): The artist's `ytmusic.get_artist`, if already fetched.
+
+        Returns:
+            list: The songs; just the few the artist page shows if YouTube Music has no full list.
+        """
+        if artist_details is None:
+            artist_details = self.ytmusic.get_artist(search_result['browseId'])
+        section = artist_details.get('songs') or {}
+        tracks = section.get('results') or []
+        if section.get('browseId'):
+            tracks = self.ytmusic.get_playlist(section['browseId'], limit=None).get('tracks') or []
+        songs = []
+        seen = set()
+        for track in tracks:
+            if not track.get('videoId') or track['videoId'] in seen:
+                continue  # not available, or listed twice
+            seen.add(track['videoId'])
+            songs.append({'videoId': track['videoId'], 'title': track.get('title', ''), 'name': track.get('title', ''),
+                          'artists': track.get('artists') or [], 'album': track.get('album'),
+                          'thumbnails': track.get('thumbnails') or []})
+        return songs
+
+    def list_releases(self, search_result: dict, artist_details: dict = None) -> list[dict]:
         """
         Lists an artist's releases: albums and EPs first, then singles, each newest first.
 
@@ -706,11 +737,13 @@ class Muzlib():
 
         Args:
             search_result (dict): An ARTIST result of `search`, `search_all` or `resolve_link`.
+            artist_details (dict, optional): The artist's `ytmusic.get_artist`, if already fetched.
 
         Returns:
             list: The artist's releases.
         """
-        artist_details = self.ytmusic.get_artist(search_result['browseId'])
+        if artist_details is None:
+            artist_details = self.ytmusic.get_artist(search_result['browseId'])
         artist = [{'name': artist_details.get('name', ''), 'id': search_result['browseId']}]
         releases = []
         for release in self._artist_releases(search_result['browseId'], artist_details, order="Popularity"):
