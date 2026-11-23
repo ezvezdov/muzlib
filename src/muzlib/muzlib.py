@@ -619,19 +619,9 @@ class Muzlib():
         track_count = 0
 
         if search_type == SearchType.ARTIST:
-            artist_details = self.ytmusic.get_artist(search_result['browseId'])
-            for album_type in ["albums", "singles"]:
-                if not album_type in artist_details:
-                    continue
-
-                albums = artist_details[album_type]['results']
-
-                if artist_details[album_type]['browseId']:
-                    albums = self.ytmusic.get_artist_albums(artist_details[album_type]['browseId'], params=None, limit=None)
-
-                for album in albums:
-                    album_details = self.ytmusic.get_album(album['browseId'])
-                    track_count += album_details['trackCount']
+            for album in self._artist_releases(search_result['browseId']):
+                album_details = self.ytmusic.get_album(album['browseId'])
+                track_count += album_details['trackCount']
 
         elif search_type == SearchType.ALBUM:
             album_details = self.ytmusic.get_album(search_result['browseId'])
@@ -693,23 +683,66 @@ class Muzlib():
         tracks = []
         seen_ids = set()
         seen_songs = set()
-        artist_details = self.ytmusic.get_artist(search_result['browseId'])
-        for audio_type in ["albums", "singles"]:
-            if audio_type not in artist_details:
-                continue
-            albums = artist_details[audio_type]['results']
-            if artist_details[audio_type]['browseId']:
-                albums = self.ytmusic.get_artist_albums(artist_details[audio_type]['browseId'], params=None, limit=None)
-            for album in albums:
-                for track in self._album_tracks(album['browseId']):
-                    song = (text_utils.trackname_remove_unnecessary(track['title']).strip().lower(),
-                            frozenset(artist['name'].strip().lower() for artist in track['artists']))
-                    if track['videoId'] in seen_ids or song in seen_songs:
-                        continue
-                    seen_ids.add(track['videoId'])
-                    seen_songs.add(song)
-                    tracks.append(track)
+        for album in self._artist_releases(search_result['browseId']):
+            for track in self._album_tracks(album['browseId']):
+                song = (text_utils.trackname_remove_unnecessary(track['title']).strip().lower(),
+                        frozenset(artist['name'].strip().lower() for artist in track['artists']))
+                if track['videoId'] in seen_ids or song in seen_songs:
+                    continue
+                seen_ids.add(track['videoId'])
+                seen_songs.add(song)
+                tracks.append(track)
         return tracks
+
+    def list_releases(self, search_result: dict) -> list[dict]:
+        """
+        Lists an artist's albums and singles, albums first.
+
+        Each release is an ALBUM result (with 'browseId', 'title', 'name', 'artists',
+        'year', 'type' ("Album", "Single", "EP"...) and 'thumbnails') that can be passed to
+        `list_tracks`, `get_download_summary` and `get_track_info` like an album search result.
+
+        Args:
+            search_result (dict): An ARTIST result of `search`, `search_all` or `resolve_link`.
+
+        Returns:
+            list: The artist's releases.
+        """
+        artist_details = self.ytmusic.get_artist(search_result['browseId'])
+        artist = [{'name': artist_details.get('name', ''), 'id': search_result['browseId']}]
+        releases = []
+        for release in self._artist_releases(search_result['browseId'], artist_details):
+            releases.append({'browseId': release['browseId'], 'title': release.get('title', ''),
+                             'name': release.get('title', ''), 'artists': release.get('artists') or artist,
+                             'year': release.get('year') or '', 'type': release.get('type') or 'Album',
+                             'thumbnails': release.get('thumbnails') or []})
+        # Albums before singles and EPs, otherwise in YouTube Music's order (newest first)
+        return sorted(releases, key=lambda release: release['type'] != 'Album')
+
+    def _artist_releases(self, artist_id: str, artist_details: dict = None) -> list[dict]:
+        """
+        An artist's albums and singles, each once.
+
+        A section with a 'browseId' has more releases than the artist page shows; they
+        are fetched with the section's 'params', without which YouTube Music returns every
+        release (so albums and singles would each be listed twice).
+        """
+        if artist_details is None:
+            artist_details = self.ytmusic.get_artist(artist_id)
+        releases = []
+        seen = set()
+        for audio_type, default_type in (("albums", "Album"), ("singles", "Single")):
+            section = artist_details.get(audio_type)
+            if not section:
+                continue
+            items = section.get('results') or []
+            if section.get('browseId'):
+                items = self.ytmusic.get_artist_albums(section['browseId'], params=section.get('params'), limit=None)
+            for item in items:
+                if item.get('browseId') and item['browseId'] not in seen:
+                    seen.add(item['browseId'])
+                    releases.append({**item, 'type': item.get('type') or default_type})
+        return releases
 
     def _album_tracks(self, album_id: str) -> list[dict]:
         """The playable tracks of an album as SONG results (see `list_tracks`)."""
@@ -736,19 +769,8 @@ class Muzlib():
         Yields:
             dict: A `track_info` dictionary for each track in the artist's discography.
         """
-        artist_details = self.ytmusic.get_artist(artist_id)
-
-        for audio_type in ["albums", "singles"]:
-            if not audio_type in artist_details:
-                continue
-
-            albums = artist_details[audio_type]['results']
-
-            if artist_details[audio_type]['browseId']:
-                albums = self.ytmusic.get_artist_albums(artist_details[audio_type]['browseId'], params=None, limit=None)
-
-            for album in albums:
-                yield from self._get_album_metadata(album['browseId'])
+        for album in self._artist_releases(artist_id):
+            yield from self._get_album_metadata(album['browseId'])
 
 
     def backup_library(self) -> str:

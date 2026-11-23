@@ -92,3 +92,47 @@ def test_a_song_not_on_the_album_is_found_by_title(ml):
         tracks = list(ml._get_album_metadata("MPREb_a", single_id="omv", single_name="Daft Punk - Outro"))
 
     assert [t["ytm_id"] for t in tracks] == ["v2"]
+
+
+ARTIST_PAGE = {
+    "name": "Daft Punk",
+    "albums": {"browseId": "MPADdp", "params": "albums-params", "results": []},
+    "singles": {"browseId": "MPADdp", "params": "singles-params", "results": []},
+}
+
+
+def releases_by_params(browse_id, params=None, limit=None):
+    """YouTube Music: the section's params pick albums or singles; none returns everything."""
+    albums = [{"browseId": "MPREb_ram", "title": "Random Access Memories", "year": "2013", "type": "Album"}]
+    singles = [{"browseId": "MPREb_gl", "title": "Get Lucky", "year": "2013", "type": "Single"}]
+    return {"albums-params": albums, "singles-params": singles}.get(params, albums + singles)
+
+
+def test_releases_are_listed_albums_first_with_types(ml):
+    ml.ytmusic.get_artist.return_value = ARTIST_PAGE
+    ml.ytmusic.get_artist_albums.side_effect = releases_by_params
+
+    releases = ml.list_releases({"browseId": "UCdaftpunk"})
+
+    assert [(r["title"], r["type"], r["year"]) for r in releases] == [
+        ("Random Access Memories", "Album", "2013"), ("Get Lucky", "Single", "2013")]
+    assert releases[0]["artists"] == [{"name": "Daft Punk", "id": "UCdaftpunk"}]
+
+
+def test_each_section_is_fetched_with_its_params(ml):
+    """Without params YouTube Music returns every release, so each would be listed twice."""
+    ml.ytmusic.get_artist.return_value = ARTIST_PAGE
+    ml.ytmusic.get_artist_albums.side_effect = releases_by_params
+
+    ml.list_releases({"browseId": "UCdaftpunk"})
+
+    params = [call.kwargs["params"] for call in ml.ytmusic.get_artist_albums.call_args_list]
+    assert params == ["albums-params", "singles-params"]
+
+
+def test_discography_size_counts_each_release_once(ml):
+    ml.ytmusic.get_artist.return_value = ARTIST_PAGE
+    ml.ytmusic.get_artist_albums.side_effect = releases_by_params
+    ml.ytmusic.get_album.return_value = {"trackCount": 10}
+
+    assert ml.get_download_summary({"browseId": "UCdaftpunk"}, SearchType.ARTIST) == 20
