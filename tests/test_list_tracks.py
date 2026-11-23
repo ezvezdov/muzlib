@@ -67,7 +67,7 @@ def test_artist_lists_albums_then_singles_without_repeats(ml):
 
     tracks = ml.list_tracks({"browseId": "UCdaftpunk"}, SearchType.ARTIST)
 
-    ml.ytmusic.get_artist_albums.assert_called_once_with("MPADsingles", params=None, limit=None)
+    ml.ytmusic.get_artist_albums.assert_called_once_with("MPADsingles", params=None, limit=None, order=None)
     assert [t["videoId"] for t in tracks] == ["v1", "v2", "s2"]
     assert tracks[2]["album"] == {"id": "MPREb_single2", "name": "Something"}
 
@@ -101,7 +101,7 @@ ARTIST_PAGE = {
 }
 
 
-def releases_by_params(browse_id, params=None, limit=None):
+def releases_by_params(browse_id, params=None, limit=None, order=None):
     """YouTube Music: the section's params pick albums or singles; none returns everything."""
     albums = [{"browseId": "MPREb_ram", "title": "Random Access Memories", "year": "2013", "type": "Album"}]
     singles = [{"browseId": "MPREb_gl", "title": "Get Lucky", "year": "2013", "type": "Single"}]
@@ -152,3 +152,19 @@ def test_releases_are_newest_first_within_albums_and_singles(ml):
     titles = [r["title"] for r in ml.list_releases({"browseId": "UCdaftpunk"})]
 
     assert titles == ["Some EP", "Discovery", "Homework", "Get Lucky", "Da Funk", "Unknown year"]
+
+
+def test_releases_carry_youtube_musics_popularity_rank(ml):
+    ml.ytmusic.get_artist.return_value = ARTIST_PAGE
+    popular_first = {"albums-params": [
+        {"browseId": "MPREb_ram", "title": "Random Access Memories", "year": "2013", "type": "Album"},
+        {"browseId": "MPREb_disc", "title": "Discovery", "year": "2001", "type": "Album"},
+    ], "singles-params": [{"browseId": "MPREb_gl", "title": "Get Lucky", "year": "2013", "type": "Single"}]}
+    ml.ytmusic.get_artist_albums.side_effect = lambda browse_id, params=None, limit=None, order=None: popular_first[params]
+
+    releases = {r["title"]: r for r in ml.list_releases({"browseId": "UCdaftpunk"})}
+
+    assert {call.kwargs["order"] for call in ml.ytmusic.get_artist_albums.call_args_list} == {"Popularity"}
+    assert releases["Random Access Memories"]["popularity"] == 0
+    assert releases["Discovery"]["popularity"] == 1
+    assert releases["Get Lucky"]["popularity"] == 0

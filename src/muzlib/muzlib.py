@@ -699,8 +699,10 @@ class Muzlib():
         Lists an artist's releases: albums and EPs first, then singles, each newest first.
 
         Each release is an ALBUM result (with 'browseId', 'title', 'name', 'artists',
-        'year', 'type' ("Album", "Single", "EP"...) and 'thumbnails') that can be passed to
-        `list_tracks`, `get_download_summary` and `get_track_info` like an album search result.
+        'year', 'type' ("Album", "Single", "EP"...), 'thumbnails' and 'popularity') that can
+        be passed to `list_tracks`, `get_download_summary` and `get_track_info` like an album
+        search result. 'popularity' is the release's place in YouTube Music's "Popularity"
+        order of the artist's albums, or of their singles: 0 is the most popular.
 
         Args:
             search_result (dict): An ARTIST result of `search`, `search_all` or `resolve_link`.
@@ -711,11 +713,12 @@ class Muzlib():
         artist_details = self.ytmusic.get_artist(search_result['browseId'])
         artist = [{'name': artist_details.get('name', ''), 'id': search_result['browseId']}]
         releases = []
-        for release in self._artist_releases(search_result['browseId'], artist_details):
+        for release in self._artist_releases(search_result['browseId'], artist_details, order="Popularity"):
             releases.append({'browseId': release['browseId'], 'title': release.get('title', ''),
                              'name': release.get('title', ''), 'artists': release.get('artists') or artist,
                              'year': release.get('year') or '', 'type': release.get('type') or 'Album',
-                             'thumbnails': release.get('thumbnails') or []})
+                             'thumbnails': release.get('thumbnails') or [],
+                             'popularity': release['popularity']})
         def year(release):
             return int(release['year']) if str(release['year']).isdigit() else 0
 
@@ -723,13 +726,15 @@ class Muzlib():
         # sorted() is stable, so releases from the same year keep YouTube Music's order
         return sorted(releases, key=lambda release: (release['type'] == 'Single', -year(release)))
 
-    def _artist_releases(self, artist_id: str, artist_details: dict = None) -> list[dict]:
+    def _artist_releases(self, artist_id: str, artist_details: dict = None, order: str = None) -> list[dict]:
         """
         An artist's albums and singles, each once.
 
         A section with a 'browseId' has more releases than the artist page shows; they
         are fetched with the section's 'params', without which YouTube Music returns every
-        release (so albums and singles would each be listed twice).
+        release (so albums and singles would each be listed twice), in the given `order`
+        ("Recency", "Popularity", "Alphabetical order"; None for YouTube Music's default).
+        Each release gets its 'popularity': its place in its section's order.
         """
         if artist_details is None:
             artist_details = self.ytmusic.get_artist(artist_id)
@@ -741,11 +746,12 @@ class Muzlib():
                 continue
             items = section.get('results') or []
             if section.get('browseId'):
-                items = self.ytmusic.get_artist_albums(section['browseId'], params=section.get('params'), limit=None)
-            for item in items:
+                items = self.ytmusic.get_artist_albums(section['browseId'], params=section.get('params'),
+                                                       limit=None, order=order)
+            for rank, item in enumerate(items):
                 if item.get('browseId') and item['browseId'] not in seen:
                     seen.add(item['browseId'])
-                    releases.append({**item, 'type': item.get('type') or default_type})
+                    releases.append({**item, 'type': item.get('type') or default_type, 'popularity': rank})
         return releases
 
     def _album_tracks(self, album_id: str) -> list[dict]:
