@@ -14,7 +14,7 @@ from rich.text import Text
 from . import files_utils
 from . import logging_utils
 from .errors import LinkError
-from .muzlib import Muzlib, SearchType
+from .muzlib import Muzlib, SearchType, BUNDLED_COOKIE_FILE
 
 # The "By link" choice of the download-type menu. Only a menu choice, not a SearchType:
 # a link resolves to an artist, album or song (see Muzlib.resolve_link).
@@ -89,11 +89,12 @@ def process_arguments():
     parser.add_argument("--link", type=str, default="",
         help="Download what a YouTube Music link points to: a song, an album or an artist. "
              "Replaces --download_type, --artist, --album and --song. Playlists aren't supported yet.")
-    parser.add_argument("--no_cookies", action="store_true",
-        help="Download without cookies instead of the cookies bundled with muzlib.")
+    parser.add_argument("--cookies", nargs="?", const=BUNDLED_COOKIE_FILE, default=None, metavar="FILE",
+        help="Download with cookies: the ones bundled with muzlib, or a Netscape-format cookies FILE. "
+             "Off by default, since YouTube currently refuses downloads made with cookies.")
 
     parser.add_argument("--non_interactive", action="store_true",
-        help="Bypass all user prompts and automatically download the top search result. Requires --download_type to be set.")
+        help="Bypass all user prompts and automatically download the top search result. Requires --download_type or --link to be set.")
     args = parser.parse_args()
 
     if args.link and (args.download_type or args.artist or args.album or args.song):
@@ -449,7 +450,7 @@ def main():
     try:
         # Absolute, so downloaded files can be printed as file:// links
         ml = Muzlib(os.path.abspath(library_path.strip()), audio_format=args.audio_format,
-                    ydl_options={"cookiefile": None} if args.no_cookies else None)
+                    cookie_file=args.cookies)
     except Exception as e:
         console.print(Panel(f"[red]Could not open library:[/red] {e}", border_style="red"))
         return

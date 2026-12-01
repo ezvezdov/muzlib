@@ -6,7 +6,7 @@ import pytest
 
 from muzlib import cli
 from muzlib.errors import LinkError
-from muzlib.muzlib import SearchType
+from muzlib.muzlib import SearchType, BUNDLED_COOKIE_FILE
 
 LINK = "https://music.youtube.com/watch?v=dQw4w9WgXcQ"
 
@@ -35,20 +35,30 @@ class TestArguments:
             parse("--link", LINK, *extra)
 
 
-class TestNoCookies:
+class TestCookies:
 
-    def test_cookies_are_used_by_default(self):
-        assert parse().no_cookies is False
+    def test_no_cookies_by_default(self):
+        assert parse().cookies is None
 
-    @pytest.mark.parametrize("no_cookies, expected", [(True, {"cookiefile": None}), (False, None)])
-    def test_no_cookies_reaches_muzlib(self, no_cookies, expected):
-        argv = ["--link", LINK, "--non_interactive", "-l", "/tmp/lib"] + (["--no_cookies"] if no_cookies else [])
+    def test_cookies_without_a_file_uses_the_bundled_ones(self):
+        assert parse("--cookies").cookies == BUNDLED_COOKIE_FILE
+
+    def test_cookies_with_a_file(self):
+        assert parse("--cookies", "/data/cookies.txt").cookies == "/data/cookies.txt"
+
+    @pytest.mark.parametrize("extra, expected", [
+        ([], None),
+        (["--cookies"], BUNDLED_COOKIE_FILE),
+        (["--cookies", "/data/cookies.txt"], "/data/cookies.txt"),
+    ])
+    def test_cookies_reach_muzlib(self, extra, expected):
+        argv = ["--link", LINK, "--non_interactive", "-l", "/tmp/lib", *extra]
         with patch("sys.argv", ["muzlib", *argv]), \
                 patch("muzlib.cli.logging_utils"), \
                 patch("muzlib.cli.Muzlib") as muzlib_class, \
                 patch("muzlib.cli.resolve_link", return_value=None):
             cli.main()
-        assert muzlib_class.call_args.kwargs["ydl_options"] == expected
+        assert muzlib_class.call_args.kwargs["cookie_file"] == expected
 
 
 class TestResolveLink:

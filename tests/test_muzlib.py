@@ -7,7 +7,7 @@ from unittest.mock import patch, MagicMock, mock_open
 import pytest
 
 # Adjust this import to match your project structure
-from muzlib.muzlib import _get_image, SearchType, Muzlib
+from muzlib.muzlib import _get_image, SearchType, Muzlib, BUNDLED_COOKIE_FILE
 from muzlib.errors import DownloadError, LibraryError
 from muzlib.progress import DownloadProgress, Stage
 
@@ -189,15 +189,20 @@ class TestMuzlibPort:
         assert opts["retries"] == 1
         assert opts["format"] == "bestaudio[acodec=opus]/bestaudio"
 
-    def test_default_cookie_file_is_bundled(self, make_muzlib):
-        """Without a cookie file, the one shipped with muzlib is used."""
+    def test_no_cookies_by_default(self, make_muzlib):
+        """Without a cookie file, yt-dlp gets no cookies at all."""
         make_muzlib()
         opts = self.mock_ydl_class.call_args[0][0]
-        assert opts["cookiefile"].endswith(os.path.join("muzlib", "assets", "cookies.txt"))
+        assert "cookiefile" not in opts
+
+    def test_bundled_cookie_file_exists(self):
+        """BUNDLED_COOKIE_FILE points at the cookies shipped with muzlib."""
+        assert BUNDLED_COOKIE_FILE.endswith(os.path.join("muzlib", "assets", "cookies.txt"))
+        assert os.path.isfile(BUNDLED_COOKIE_FILE)
 
     def test_ydl_options_can_turn_cookies_off(self, make_muzlib):
-        """ydl_options={"cookiefile": None} overrides the bundled cookies (used by muzlib-android)."""
-        make_muzlib(ydl_options={"cookiefile": None})
+        """ydl_options={"cookiefile": None} still means no cookies (used by muzlib-android)."""
+        make_muzlib(cookie_file=BUNDLED_COOKIE_FILE, ydl_options={"cookiefile": None})
         opts = self.mock_ydl_class.call_args[0][0]
         assert opts["cookiefile"] is None
 

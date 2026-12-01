@@ -40,7 +40,7 @@ Muzlib can be run directly from the command line. When launched without argument
 ```
 muzlib-cli [-h] [-l LIBRARY_PATH] [-a {m4a,opus,mp3}] [-d {album,artist,song}]
         [--artist ARTIST] [--album ALBUM] [--song SONG] [--link LINK]
-        [--no_cookies] [--non_interactive]
+        [--cookies [FILE]] [--non_interactive]
 ```
  
 ## Arguments
@@ -55,7 +55,7 @@ muzlib-cli [-h] [-l LIBRARY_PATH] [-a {m4a,opus,mp3}] [-d {album,artist,song}]
 | `--album ALBUM` | | Target album's title. Use alongside `--artist` when `--download_type` is `album`. |
 | `--song SONG` | | Target song's title. Use alongside `--artist` when `--download_type` is `song`. |
 | `--link LINK` | | Download what a YouTube Music or YouTube link points to: a song, an album or an artist. Replaces `--download_type`, `--artist`, `--album` and `--song`. Playlists aren't supported yet. |
-| `--no_cookies` | | Download without the cookies bundled with muzlib. |
+| `--cookies [FILE]` | | Download with cookies: the ones bundled with muzlib, or your own Netscape-format cookies `FILE`. Off by default, since YouTube currently refuses downloads made with cookies. |
 | `--non_interactive` | | Bypass all user prompts and automatically download the top search result. Requires `--download_type` or `--link` to be set. |
  
 ## Examples
@@ -114,4 +114,4 @@ This function downloads track and set metadata from bacup file.
 # Troubleshooting
 
 > [!WARNING]
-> If you encounter issues with yt-dlp, try downloading without cookies using `--no_cookies`, or replace default cookies at `assets/cookies.txt` as described at [this guide](https://github.com/yt-dlp/yt-dlp/wiki/FAQ#how-do-i-pass-cookies-to-yt-dlp).
+> If you encounter issues with yt-dlp, try downloading with cookies using `--cookies`, or pass your own cookies file with `--cookies FILE` as described at [this guide](https://github.com/yt-dlp/yt-dlp/wiki/FAQ#how-do-i-pass-cookies-to-yt-dlp).
