@@ -38,9 +38,9 @@ pip install muzlib
 Muzlib can be run directly from the command line. When launched without arguments, it starts an interactive prompt guiding you through the download process. You can also pass arguments to skip prompts entirely.
  
 ```
-muzlib-cli [-h] [-l LIBRARY_PATH] [-d {album,artist,song}]
-        [--artist ARTIST] [--album ALBUM] [--song SONG]
-        [--format FORMAT] [--non_interactive]
+muzlib-cli [-h] [-l LIBRARY_PATH] [-a {m4a,opus,mp3}] [-d {album,artist,song}]
+        [--artist ARTIST] [--album ALBUM] [--song SONG] [--link LINK]
+        [--no_cookies] [--non_interactive]
 ```
  
 ## Arguments
@@ -49,12 +49,14 @@ muzlib-cli [-h] [-l LIBRARY_PATH] [-d {album,artist,song}]
 |---|---|---|
 | `--help` | `-h` | Show help message and exit. |
 | `--library_path PATH` | `-l` | Root directory to save downloaded music. Defaults to your OS standard Music folder. |
-| `--audio_format FORMAT` | `-a` | Target audio format (e.g., `opus`, `m4a`, `mp3`, ). Defaults to `opus`. |
+| `--audio_format FORMAT` | `-a` | Target audio format (`opus`, `m4a` or `mp3`). Defaults to `opus`. |
 | `--download_type {album,artist,song}` | `-d` | Scope of the download: `artist` (full discography), `album` (specific release), or `song` (single track). |
 | `--artist ARTIST` | | Target artist's name. Highly recommended for all download types to ensure accurate search results. |
 | `--album ALBUM` | | Target album's title. Use alongside `--artist` when `--download_type` is `album`. |
 | `--song SONG` | | Target song's title. Use alongside `--artist` when `--download_type` is `song`. |
-| `--non_interactive` | | Bypass all user prompts and automatically download the top search result. Requires `--download_type` to be set. |
+| `--link LINK` | | Download what a YouTube Music or YouTube link points to: a song, an album or an artist. Replaces `--download_type`, `--artist`, `--album` and `--song`. Playlists aren't supported yet. |
+| `--no_cookies` | | Download without the cookies bundled with muzlib. |
+| `--non_interactive` | | Bypass all user prompts and automatically download the top search result. Requires `--download_type` or `--link` to be set. |
  
 ## Examples
  
@@ -77,11 +79,17 @@ muzlib-cli -d album --artist "Ludwig Göransson" --album "Oppenheimer" --non_int
  
 ### Download a single song into a custom library folder
 ```bash
-muzlib-cli -l ~/Music -d song --artist "Ludwig Göransson" --song "Can You Hear The Music" --format "opus" --non_interactive
+muzlib-cli -l ~/Music -d song --artist "Ludwig Göransson" --song "Can You Hear The Music" -a opus --non_interactive
 ```
  
+### Download by link
+Works with links to a song, an album or an artist. A link to a music video downloads the matching album track.
+```bash
+muzlib-cli --link "https://music.youtube.com/watch?v=VIDEO_ID" --non_interactive
+```
+
 > [!NOTE]
-> `--non_interactive` requires `--download_type` to be specified, otherwise muzlib will exit with an error.
+> `--non_interactive` requires `--download_type` or `--link` to be specified, otherwise muzlib will exit with an error. `--link` can't be combined with `--download_type`, `--artist`, `--album` or `--song`.
  
 ## Available classes
  
@@ -106,4 +114,4 @@ This function downloads track and set metadata from bacup file.
 # Troubleshooting
 
 > [!WARNING]
-> If you encounter issues with yt-dlp, you can replace default cookies at `assets/cookies.txt` as described at [this guide](https://github.com/yt-dlp/yt-dlp/wiki/FAQ#how-do-i-pass-cookies-to-yt-dlp).
+> If you encounter issues with yt-dlp, try downloading without cookies using `--no_cookies`, or replace default cookies at `assets/cookies.txt` as described at [this guide](https://github.com/yt-dlp/yt-dlp/wiki/FAQ#how-do-i-pass-cookies-to-yt-dlp).
